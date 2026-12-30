@@ -289,10 +289,10 @@ function cardTagNames(card) {
   return names;
 }
 
-function cardTags(card, cfg) {
+function cardTags(card, cfg, folderTag) {
   var tags = cardTagNames(card);
   if (cfg.folderAsTag) {
-    var folder = folderName(card.folder);
+    var folder = folderTag === undefined ? folderName(card.folder) : folderTag;
     if (folder && tags.indexOf(folder) === -1) tags.push(folder);
   }
   return tags;
@@ -349,14 +349,14 @@ function insightHtml(insight) {
   return parts.join("\n");
 }
 
-function buildArticle(card, cfg, withContent) {
+function buildArticle(card, cfg, withContent, folderTag) {
   var article = {
     id: "cb-" + idOf(card.id),
     title: cardTitle(card),
     url: idOf(card.url),
     author: cardAuthor(card),
     summary: idOf(card.description),
-    tags: cardTags(card, cfg),
+    tags: cardTags(card, cfg, folderTag),
     bookmarked: !!card.starred,
     publishedAt: toIso(card.create_time)
   };
@@ -445,7 +445,7 @@ function emptyState(filtersKey) {
     annCursor: null, // 标注列表游标
     annPending: [], // 标注列表里出现、还没拉取详情的卡片 ID
     annFullScan: false, // 需要从最早开始扫描全部标注
-    annSeen: {}, // 时间窗内已导入且未变化的标注：$标注ID -> update_time（没有就记 create_time）
+    annSeen: {}, // 时间窗内已导入且未变化的标注：$标注ID -> 标注列表里的 update_time（没有就记 create_time）
     hlSkipped: false, // 首次同步时关闭了标注，之后打开需要全量扫描标注
     failCounts: {}, // 连续拉取失败的卡片及次数（键带 $ 前缀）
     skipped: [] // 已跳过的卡片 ID（详情接口一直报错）
@@ -536,6 +536,27 @@ function importBatch(ctx, input) {
   var notes = [];
   var pendingMap = toMap(st.pending);
   var tagNames = null;
+  var folderMap = null; // 收藏夹 ID -> 层级名，按需拉取一次
+  var annStamps = {}; // 本次标注列表里看到的 $标注ID -> 时间戳，导入成功后记入 annSeen
+
+  // 卡片里的收藏夹只有 name，没有层级名；第一次用到时拉一次收藏夹列表把层级名补上。
+  function folderTagOf(folder) {
+    if (!cfg.folderAsTag || !folder || typeof folder !== "object") return "";
+    if (idOf(folder.nested_name)) return idOf(folder.nested_name);
+    var fid = idOf(folder.id);
+    if (!fid) return folderName(folder);
+    if (!folderMap) {
+      try {
+        folderMap = fetchNameMap(cfg, calls, "/c/api/cli/folder/list");
+      } catch (e) {
+        var folderCode = e && e.code ? String(e.code) : "";
+        if (folderCode === "AUTH_EXPIRED" || folderCode === "NOT_CONFIGURED") throw e;
+        logWarn("拉取收藏夹列表失败：" + errorText(e));
+        folderMap = {};
+      }
+    }
+    return folderMap[fid] || folderName(folder);
+  }
 
   function pushArticle(article) {
     var key = "$" + article.id;
@@ -560,7 +581,7 @@ function importBatch(ctx, input) {
   function enqueue(card) {
     var cid = idOf(card.id);
     if (!cid) return "";
-    pushArticle(buildArticle(card, cfg, false));
+    pushArticle(buildArticle(card, cfg, false, folderTagOf(card.folder)));
     if (detailOn && !pendingMap["$" + cid]) {
       pendingMap["$" + cid] = true;
       st.pending.push(cid);
@@ -577,13 +598,12 @@ function importBatch(ctx, input) {
   }
 
   // 记录这篇卡片里的标注已经导入，之后时间窗里再看到且没有变化就不用重新拉取。
+  // 详情里的标注没有 update_time，所以统一记标注列表里看到的那个时间戳，下次才能对上。
   function markSeen(card) {
     var anns = Array.isArray(card.annotations) ? card.annotations : [];
     for (var i = 0; i < anns.length; i++) {
-      var a = anns[i] || {};
-      var aid = idOf(a.id);
-      var stamp = idOf(a.update_time) || idOf(a.create_time);
-      if (aid && stamp) st.annSeen["$" + aid] = stamp;
+      var aid = idOf((anns[i] || {}).id);
+      if (aid && annStamps["$" + aid]) st.annSeen["$" + aid] = annStamps["$" + aid];
     }
   }
 
@@ -618,7 +638,7 @@ function importBatch(ctx, input) {
       delete st.failCounts["$" + cardId];
       if (!detail || !idOf(detail.id)) continue;
       if (checkFilters && !cardMatchesFilters(detail, cfg, tagNames)) continue;
-      pushArticle(buildArticle(detail, cfg, cfg.fetchContent));
+      pushArticle(buildArticle(detail, cfg, cfg.fetchContent, folderTagOf(detail.folder)));
       if (cfg.fetchHighlights) pushHighlights(buildHighlights(detail));
       if (checkFilters) markSeen(detail);
     }
@@ -767,6 +787,7 @@ function importBatch(ctx, input) {
         var ac = idOf(ann.card_id);
         if (!ac || skippedMap["$" + ac]) continue;
         var stamp = idOf(ann.update_time) || idOf(ann.create_time);
+        if (aid && stamp) annStamps["$" + aid] = stamp;
         if (aid && stamp && st.annSeen["$" + aid] === stamp) continue; // 已导入且没有变化
         if (!annMap["$" + ac]) {
           annMap["$" + ac] = true;

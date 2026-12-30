@@ -91,12 +91,26 @@ TAG_NAME = {t["id"]: t["name"] for t in TAGS}
 FOLDER = {f["id"]: f for f in FOLDERS}
 
 
-def make_ann(aid, card_id, text, note, color, hours_ago, image_url=""):
+ANNOTATIONS = []
+
+
+def make_ann(aid, card_id, text, note, color, hours_ago, image_url="", edited_after_hours=0):
+    """标注列表里的条目。edited_after_hours 模拟编辑过笔记：update_time 比 create_time 晚。"""
     t = cubox_time(NOW - timedelta(hours=hours_ago))
-    return {
+    u = cubox_time(NOW - timedelta(hours=hours_ago - edited_after_hours)) if edited_after_hours else t
+    ann = {
         "id": aid, "text": text, "note": note, "image_url": image_url,
-        "color": color, "card_id": card_id, "create_time": t, "update_time": t,
+        "color": color, "card_id": card_id, "create_time": t, "update_time": u,
     }
+    ANNOTATIONS.append(ann)
+    return ann
+
+
+def detail_ann(a):
+    """卡片详情里的标注：真实接口没有 card_id 和 update_time，多一个 cubox_url。"""
+    out = {k: v for k, v in a.items() if k not in ("card_id", "update_time")}
+    out["cubox_url"] = "https://cubox.pro/web/annotation/" + a["id"]
+    return out
 
 
 def make_card(cid, title, tags, folder_id, created, content, annotations=None,
@@ -104,10 +118,10 @@ def make_card(cid, title, tags, folder_id, created, content, annotations=None,
     card = {
         "id": cid, "title": title, "description": title + " 的摘要",
         "article_title": title + "（原标题）", "domain": "example.com", "read": False,
-        "starred": starred, "tags": tags,
-        "folder": dict(FOLDER[folder_id]) if folder_id else None,
+        "starred": starred, "archived": False, "tags": tags,
+        "folder": {k: v for k, v in FOLDER[folder_id].items() if k != "nested_name"} if folder_id else None,
         "url": "https://example.com/" + cid, "create_time": created, "update_time": created,
-        "content": content, "author": author, "annotations": annotations or [],
+        "content": content, "author": author, "annotations": [detail_ann(a) for a in (annotations or [])],
     }
     if insight:
         card["insight"] = insight
@@ -117,7 +131,7 @@ def make_card(cid, title, tags, folder_id, created, content, annotations=None,
 CARDS = [
     make_card("c7", "第七篇：Markdown 正文", ["AI", "读书"], "f2", at(2026, 12, 29, 10, 0),
               "# 第七篇\n\n这是**正文**。\n\n- 列表项\n",
-              [make_ann("a7a", "c7", "读书笔记的价值在于重读。", "好句", "Yellow", 2),
+              [make_ann("a7a", "c7", "读书笔记的价值在于重读。", "好句", "Yellow", 2, edited_after_hours=1),
                make_ann("a7b", "c7", "Second highlight.", "", "Blue", 30)],
               starred=True, author="作者甲"),
     make_card("c6", "第六篇：HTML 正文", ["前端"], "f1", at(2026, 12, 28, 9, 30, colon=True),
@@ -125,7 +139,7 @@ CARDS = [
               [make_ann("a6a", "c6", "HTML 正文里的一句话。", "", "Pink", 3)]),
     make_card("c5", "第五篇：无正文", [], None, at(2026, 12, 27, 8, 0), "", []),
     make_card("c4", "第四篇", ["AI"], "f2", at(2026, 12, 26, 7, 0), "第四篇的正文。\n",
-              [make_ann("a4a", "c4", "第四篇的划线。", "我的笔记", "Purple", 40),
+              [make_ann("a4a", "c4", "第四篇的划线。", "我的笔记", "Purple", 40, edited_after_hours=2),
                make_ann("a4b", "c4", "", "", "Green", 41, image_url="https://example.com/img.png")],
               insight={"id": "i4", "summary": "AI 摘要内容", "qas": [{"q": "问题？", "a": "回答。"}]}),
     make_card("c3", "第三篇", ["随笔"], "f3", at(2026, 12, 25, 6, 0), "第三篇的正文。\n", []),
@@ -138,7 +152,7 @@ STATE = {
     "requests": [],      # "METHOD path"
     "bodies": [],        # (path, body)
     "cards": CARDS,
-    "annotations": [a for c in CARDS for a in c["annotations"]],
+    "annotations": ANNOTATIONS,
     "inject_429": set(),  # 详情接口返回 429 的卡片 ID
     "card_errors": {},    # 卡片 ID -> (http_status, json_body)
 }
@@ -380,6 +394,7 @@ def t_full_sync():
     assert a7["publishedAt"] == "2026-12-29T02:00:00.000Z", a7["publishedAt"]
     assert a6["publishedAt"] == "2026-12-28T01:30:00.000Z", a6["publishedAt"]
     assert a7["tags"] == ["AI", "读书", "技术/AI"], a7["tags"]
+    assert a6["tags"] == ["前端", "技术/前端"], a6["tags"]
     assert a5["tags"] == []
     assert a7["bookmarked"] is True and a7["author"] == "作者甲"
     assert set(highlights) == {"cb-ann-a7a", "cb-ann-a7b", "cb-ann-a6a", "cb-ann-a4a", "cb-ann-a2a"}, sorted(highlights)
@@ -412,6 +427,7 @@ def t_new_card(cursor):
     ids = {a["id"] for a in d["articles"]}
     assert ids == {"cb-c8"}, ids
     assert d["articles"][0]["markdown"] == "第八篇的正文。"
+    assert d["articles"][0]["tags"] == ["随笔", "生活"], d["articles"][0]["tags"]
     assert d["hasMore"] is False and "已同步到最新" in d["message"], d["message"]
     return r["data"]["nextCursor"]
 
@@ -421,7 +437,7 @@ def t_new_annotation(cursor):
     STATE["annotations"].append(ann)
     for c in STATE["cards"]:
         if c["id"] == "c3":
-            c["annotations"].append(ann)
+            c["annotations"].append(detail_ann(ann))
     r = run_import(BASE, cursor)
     d = r["data"]
     assert "cb-ann-a9" in {h["externalId"] for h in d["highlights"]}, d["highlights"]
@@ -429,6 +445,25 @@ def t_new_annotation(cursor):
     assert d["hasMore"] is True, d["message"]
     r2 = run_import(BASE, d["nextCursor"])
     assert r2["data"]["hasMore"] is False and r2["data"]["highlights"] == []
+    return r2["data"]["nextCursor"]
+
+
+def t_annotation_edited(cursor):
+    for a in STATE["annotations"]:
+        if a["id"] == "a7a":
+            a["update_time"] = cubox_time(NOW - timedelta(minutes=1))
+            a["note"] = "改过的笔记"
+    for c in STATE["cards"]:
+        if c["id"] == "c7":
+            for a in c["annotations"]:
+                if a["id"] == "a7a":
+                    a["note"] = "改过的笔记"
+    r = run_import(BASE, cursor)
+    got = {h["externalId"]: h for h in r["data"]["highlights"]}
+    assert "cb-ann-a7a" in got and got["cb-ann-a7a"]["note"] == "改过的笔记", r["data"]["message"]
+    assert {a["id"] for a in r["data"]["articles"]} == {"cb-c7"}
+    r2 = run_import(BASE, r["data"]["nextCursor"])
+    assert r2["data"]["hasMore"] is False and r2["data"]["articles"] == []
     return r2["data"]["nextCursor"]
 
 
@@ -529,6 +564,7 @@ TESTS = [
     ("空闲时再次同步", t_steady_state),
     ("新增收藏", t_new_card),
     ("新增标注", t_new_annotation),
+    ("编辑过的标注重新同步", t_annotation_edited),
     ("按收藏夹筛选", t_folder_filter),
     ("按标签筛选", t_tag_filter),
     ("仅元数据后补正文", t_metadata_only_then_enable),
