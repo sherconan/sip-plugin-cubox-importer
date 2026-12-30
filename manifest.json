@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 2,
+  "protocolVersion": "2.2",
+  "id": "cubox-importer",
+  "name": "Cubox 收藏与划线导入器",
+  "tagline": "把 Cubox 里的收藏文章、正文、划线与笔记增量同步到 Sip。",
+  "description": "社区独立开发（sherconan）：使用你在 Cubox「偏好设置 → 扩展中心和自动化 → API 扩展」里获得的 API 链接，直接读取你的 Cubox 收藏（标题、链接、标签、收藏夹）、正文（Markdown / HTML）和标注（划线、笔记、颜色），幂等写入 Sip 的订阅流与知识本，并记住游标做增量同步。所有凭据仅保存在本机；插件只调用 Cubox 官方只读接口，不会新增、修改或删除你的 Cubox 数据。",
+  "version": "1.0.0",
+  "author": "sherconan",
+  "license": "MIT",
+  "homepage": "https://github.com/sherconan/sip-plugin-cubox-importer",
+  "repository": "https://github.com/sherconan/sip-plugin-cubox-importer",
+  "category": "import",
+  "runtime": "js-sandbox",
+  "entry": "main.js",
+  "capabilities": ["importer"],
+  "exportTargets": [],
+  "mobileCompatible": true,
+  "tags": ["cubox", "bookmarks", "highlights", "import", "read-later", "sync"],
+  "permissions": {
+    "domains": ["cubox.pro", "cubox.cc"],
+    "localNetwork": false,
+    "fs": "none",
+    "secrets": ["cuboxApiLink"],
+    "dataScopes": []
+  },
+  "settingsSchema": [
+    {
+      "key": "cuboxApiLink",
+      "label": "Cubox API 链接",
+      "description": "Cubox「偏好设置 → 扩展中心和自动化 → API 扩展」里显示的 API 链接，形如 https://cubox.pro/c/api/save/xxxx（国际版为 cubox.cc）。它是账号的唯一凭证，只保存在本机。填好后先点「保存」，再点「测试连接」。",
+      "kind": "secret",
+      "required": true,
+      "placeholder": "https://cubox.pro/c/api/save/你的token"
+    },
+    {
+      "key": "fetchContent",
+      "label": "导入正文",
+      "description": "逐篇拉取文章正文。关闭后只导入标题、链接、标签和摘要，首次同步会快很多。",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "fetchHighlights",
+      "label": "导入标注（划线与笔记）",
+      "description": "把 Cubox 里的划线、批注和颜色导入 Sip 知识本。",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "folderFilter",
+      "label": "只导入这些收藏夹（可选）",
+      "description": "先保存 API 链接，再点「刷新选项」加载你的收藏夹；不选表示导入全部。",
+      "kind": "multi-select",
+      "default": [],
+      "dynamicOptionsAction": "listFolders"
+    },
+    {
+      "key": "tagFilter",
+      "label": "只导入带这些标签的收藏（可选）",
+      "description": "先保存 API 链接，再点「刷新选项」加载你的标签；不选表示导入全部。",
+      "kind": "multi-select",
+      "default": [],
+      "dynamicOptionsAction": "listTags"
+    },
+    {
+      "key": "folderAsTag",
+      "label": "把收藏夹名作为标签",
+      "description": "开启后，每篇文章会多一个收藏夹名标签，方便在 Sip 里按收藏夹筛选。",
+      "kind": "boolean",
+      "default": true
+    },
+    {
+      "key": "includeInsight",
+      "label": "附带 Cubox AI 摘要与问答",
+      "description": "开启后，把 Cubox 的 AI 摘要和问答追加到正文末尾。",
+      "kind": "boolean",
+      "default": false
+    },
+    {
+      "key": "pageSize",
+      "label": "每页拉取数量",
+      "description": "Cubox 接口每页返回的卡片数，1–50，默认 50。",
+      "kind": "number",
+      "default": 50,
+      "placeholder": "50"
+    }
+  ]
+}
